@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Doc's Spirit Log</title>
+<meta name="description" content="A private tasting ledger for whiskey, mezcal and everything else worth sipping.">
+<meta name="theme-color" content="#14100c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..700;1,9..144,400..600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<aside class="side">
+  <a class="brand" href="#/">
+    <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M21 9h6v6l3 5v17a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2V20l3-5z" fill="currentColor"/></svg>
+    <span><b>Doc's Spirit Log</b><i id="brandSub">a tasting ledger</i></span>
+  </a>
+  <nav id="nav"></nav>
+</aside>
+<main id="app" tabindex="-1"></main>
+<dialog id="modal"></dialog>
+<div id="toasts" aria-live="polite"></div>
+<div id="welcome" hidden></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+<script src="app.js"></script>
+</body>
+</html>

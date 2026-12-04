@@ -1,0 +1,10 @@
+{
+  "name": "Doc's Spirit Log",
+  "short_name": "Spirit Log",
+  "description": "A private tasting ledger for whiskey, mezcal and everything else worth sipping.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#14100c",
+  "theme_color": "#14100c",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
