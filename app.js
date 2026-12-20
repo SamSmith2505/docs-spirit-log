@@ -71,10 +71,11 @@ const calcScore = sc => Math.round(SCORE.reduce((a, [k, , w]) => a + w * (+sc[k]
 /* ================================================================
    State + storage
 ================================================================ */
-const blank = () => ({ v: 1, profile: { name: '' }, bottles: [], tastings: [], badges: [], welcomed: false });
+const blank = () => ({ v: 1, profile: { name: '' }, bottles: [], tastings: [], guests: [], flights: [], flight: null, badges: [], welcomed: false, settings: { textSize: 'normal' }, deleted: {}, photoU: {}, metaU: 0 });
 let S = blank();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blank(), JSON.parse(raw)); } catch (e) { console.warn('Could not read saved data', e); }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('⚠️', 'Could not save', 'Storage is full or blocked in this browser.'); } };
+const save = () => { stamp(); persist(); Sync.queue(); };
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('⚠️', 'Could not save', 'Storage is full or blocked in this browser.'); } };
 
 const photos = {}; // bottleId -> dataURL, mirrored in IndexedDB
 const idb = {
@@ -115,7 +116,7 @@ const bottle = id => S.bottles.find(b => b.id === id);
 const tastingsOf = id => S.tastings.filter(t => t.bottleId === id).sort((a, b) => b.date.localeCompare(a.date));
 function bstat(b) {
   const ts = tastingsOf(b.id);
-  const profile = {}; AXES.forEach(([k]) => profile[k] = ts.length ? avg(ts.map(t => +t.profile[k] || 0)) : 0);
+  const profile = {}; const pt = ts.filter(t => t.profile); AXES.forEach(([k]) => profile[k] = pt.length ? avg(pt.map(t => +t.profile[k] || 0)) : 0);
   const tags = {}; ts.forEach(t => (t.tags || []).forEach(x => tags[x] = (tags[x] || 0) + 1));
   return { ts, avg: ts.length ? Math.round(avg(ts.map(t => t.overall))) : null, profile, tags };
 }
@@ -220,7 +221,7 @@ const BADGES = [
   ['shelf25', '📚', 'The Librarian', '25 bottles in the cabinet', s => owned(s).length >= 25],
   ['agave1', '🌵', 'Agave Explorer', 'Taste your first mezcal or tequila', s => s.tastings.some(t => famById(s, t.bottleId) === 'agave')],
   ['agave5', '🔥', 'Maguey Master', 'Taste 5 different agave spirits', s => new Set(s.tastings.filter(t => famById(s, t.bottleId) === 'agave').map(t => t.bottleId)).size >= 5],
-  ['peat', '💨', 'Smoke Chaser', '5 tastings with smoke at 4 or higher', s => s.tastings.filter(t => +t.profile.smoke >= 4).length >= 5],
+  ['peat', '💨', 'Smoke Chaser', '5 tastings with smoke at 4 or higher', s => s.tastings.filter(t => t.profile && +t.profile.smoke >= 4).length >= 5],
   ['world', '🌍', 'World Tour', 'Bottles from 5 countries', s => new Set(owned(s).map(b => (b.country || '').trim().toLowerCase()).filter(Boolean)).size >= 5],
   ['cats', '🎨', 'Wide Palate', 'Bottles in 5 categories', s => new Set(owned(s).map(b => b.category)).size >= 5],
   ['95', '👑', 'The 95 Club', 'Score a pour 95 or higher', s => s.tastings.some(t => t.overall >= 95)],
@@ -245,10 +246,11 @@ function checkBadges(silent) {
 /* ================================================================
    Toasts, tooltips, confetti, snow
 ================================================================ */
-function toast(ico, title, text = '') {
+function toast(ico, title, text = '', action) {
   const el = document.createElement('div'); el.className = 'toast';
   el.innerHTML = `<span class="ico">${ico}</span><div><b>${esc(title)}</b><span class="small muted">${esc(text)}</span></div>`;
-  $('#toasts').append(el); setTimeout(() => el.remove(), 4800);
+  if (action) { const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = action.label; b.onclick = () => { el.remove(); action.fn(); }; el.append(b); }
+  $('#toasts').append(el); setTimeout(() => el.remove(), action ? 8000 : 4800);
 }
 const tip = document.createElement('div'); tip.id = 'tip'; document.body.append(tip);
 document.addEventListener('pointermove', e => {
@@ -296,6 +298,7 @@ function showWelcome() {
     <ul class="points"><li>Score every pour out of 100</li><li>Map the flavours you find</li><li>Watch your palate take shape</li></ul>
     <label class="f">What should we call you? <span class="dim">(optional)</span><input type="text" name="name" value="Doc" placeholder="Your name" autocomplete="off"></label>
     <div class="row" style="justify-content:center;margin-top:22px"><button class="btn primary" value="start">Start my cabinet</button><button class="btn" value="samples">Explore with sample bottles</button></div>
+    ${Sync.on ? `<div style="margin-top:14px"><button type="button" class="btn sm ghost" data-act="sign-in">Already have a log? Sign in with Google</button></div>` : ''}
     <p class="small dim" style="margin-top:18px;font-family:var(--sans)">Everything you add is saved privately in this browser. No account needed.</p>
   </form>`;
   $('input', w).focus();
@@ -350,7 +353,7 @@ function viewHome() {
       <p class="muted small">Picks from open bottles on your shelf, leaning on how you've described them.</p>
       ${pick ? `<a class="pick" href="#/bottle/${pick.id}">${bottleSVG(pick)}<div>${catHTML(pick)}<h3>${esc(pick.name)}</h3><p class="muted small">${esc(ui.pick.why)}</p></div></a>` : ''}
     </div>
-    <div class="chips" style="max-width:260px">${[['smoke', '💨 Smoky'], ['sweet', '🍯 Sweet'], ['spice', '🌶️ Spicy'], ['fruit', '🍑 Fruity'], ['new', '✨ Something new'], ['any', '🎲 Surprise me']].map(([m, l]) => `<button class="chip" data-act="mood" data-id="${m}">${l}</button>`).join('')}</div>
+    <div class="chips" style="max-width:260px">${[['smoke', '💨 Smoky'], ['sweet', '🍯 Sweet'], ['spice', '🌶️ Spicy'], ['fruit', '🍑 Fruity'], ['new', '✨ Something new'], ['any', '🎲 Surprise me']].map(([m, l]) => `<button class="chip" data-act="mood" data-id="${m}">${l}</button>`).join('')}<button class="chip" data-go="#/flight">🎭 Blind flight</button></div>
   </section>
   ${rated.length ? `<section><div class="sec-head"><h2>Top shelf</h2><a class="muted small" href="#/cabinet">See the whole cabinet →</a></div>
     <div class="podium">${rated.slice(0, 3).map(([b, s], i) => `<a class="card" href="#/bottle/${b.id}"><span class="medal">${i + 1}</span><div style="min-width:0;flex:1">${catHTML(b)}<h3>${esc(b.name)}</h3></div>${ring(s, 52)}</a>`).join('')}</div></section>` : ''}
@@ -387,7 +390,7 @@ function viewBottle(id) {
   const b = bottle(id); if (!b) return `<div class="card empty"><h2>That bottle isn't here</h2><a class="btn" href="#/cabinet">Back to the cabinet</a></div>`;
   const st = bstat(b), agave = famOf(b) === 'agave';
   const facts = [['Producer', b.producer], ['Style', b.style], ['Origin', [b.region, b.country].filter(Boolean).join(', ')],
-    ['Age', b.age ? b.age + ' years' : ''], ['Strength', b.abv ? `${b.abv}% · ${Math.round(b.abv * 2)} proof` : ''], ['Price', b.price ? money(b.price) : ''],
+    ['Age', b.age ? b.age + ' years' : ''], ['Strength', b.abv ? `${b.abv}% · ${Math.round(b.abv * 2)} proof` : ''], ['Price', b.price ? money(b.price) : ''], ['Per pour', b.price ? '$' + (b.price / POURS).toFixed(2) : ''],
     [agave ? 'Agave' : 'Cask', agave ? b.agave : b.cask], [agave ? 'Mezcalero' : '', agave ? b.maker : '']].filter(f => f[0] && f[1]);
   const again = st.ts.filter(t => t.again).length;
   return `<p><a class="muted small" href="#/cabinet">← The cabinet</a></p>
@@ -419,11 +422,13 @@ function viewBottle(id) {
       ${st.ts.length ? `<section class="grid gauto">
         <div class="card"><h2>Flavour profile</h2><p class="muted small">Average across ${st.ts.length} tasting${st.ts.length > 1 ? 's' : ''}</p>${radar([{ values: st.profile, color: colorOf(b), label: b.name }])}</div>
         <div class="card"><h2>Flavour wheel</h2><p class="muted small">Every note you've picked out</p>${wheel(st.tags)}</div>
+        ${st.ts.length > 1 ? trendCard(st.ts) : ''}
       </section>` : ''}
+      ${b.status === 'wishlist' ? '' : guestSection(b, st)}
       <section class="card"><div class="sec-head"><h2>Tasting notes</h2><span class="muted small">${st.ts.length ? `${again} of ${st.ts.length} "would pour again"` : ''}</span></div>
         ${st.ts.length ? st.ts.map(t => `<div class="tasting">${ring(t.overall, 60)}<div style="min-width:0">
           <div class="row between"><b>${fmtDate(t.date)} <span class="muted small" style="font-weight:400">· ${esc(t.serve || 'Neat')}${t.withWho ? ' · with ' + esc(t.withWho) : ''}${t.occasion ? ' · ' + esc(t.occasion) : ''}</span></b>
-            <span><button class="btn sm ghost" data-act="edit-tasting" data-id="${t.id}">Edit</button> <button class="btn sm ghost danger" data-act="del-tasting" data-id="${t.id}">Delete</button></span></div>
+            <span><button class="btn sm ghost" data-act="share" data-id="${t.id}">Share</button> <button class="btn sm ghost" data-act="edit-tasting" data-id="${t.id}">Edit</button> <button class="btn sm ghost danger" data-act="del-tasting" data-id="${t.id}">Delete</button></span></div>
           <div class="bars">${[...SCORE, ['value', 'Value']].map(([k, l]) => `<div>${l}<u><i style="width:${(+t.scores[k] || 0) * 10}%"></i></u><b>${t.scores[k] ?? '–'}</b></div>`).join('')}</div>
           <div>${(t.tags || []).map(tagHTML).join('')}</div>
           ${t.notes ? `<blockquote>${esc(t.notes)}</blockquote>` : ''}
@@ -442,7 +447,7 @@ function viewStats() {
   const maxC = Math.max(...counts);
   const byCat = {}; ts.forEach(t => { const b = bottle(t.bottleId); (byCat[b.category] = byCat[b.category] || []).push(t.overall); });
   const catRows = Object.entries(byCat).map(([c, v]) => [c, avg(v), v.length]).sort((a, b) => b[1] - a[1]);
-  const loved = ts.filter(t => t.overall >= 85), palSrc = loved.length >= 2 ? loved : ts;
+  const profiled = ts.filter(t => t.profile), loved = profiled.filter(t => t.overall >= 85), palSrc = loved.length >= 2 ? loved : profiled;
   const pal = {}; AXES.forEach(([k]) => pal[k] = avg(palSrc.map(t => +t.profile[k] || 0)));
   const tags = {}; ts.forEach(t => (t.tags || []).forEach(x => tags[x] = (tags[x] || 0) + 1));
   const pts = S.bottles.map(b => ({ b, s: bstat(b).avg })).filter(p => p.s != null && +p.b.price > 0);
@@ -485,7 +490,7 @@ function viewStats() {
 
 function viewCompare() {
   const rated = S.bottles.filter(b => bstat(b).avg != null);
-  if (rated.length < 2) return `<h1>Compare</h1><section class="card empty"><h2>Two rated bottles needed</h2><p>Once you've logged tastings for at least two bottles, you can put them head to head here.</p></section>`;
+  if (rated.length < 2) return `<h1>Compare</h1>${cmpTabs('compare')}<section class="card empty"><h2>Two rated bottles needed</h2><p>Once you've logged tastings for at least two bottles, you can put them head to head here.</p></section>`;
   if (!rated.some(b => b.id === ui.cmpA)) ui.cmpA = rated[0].id;
   if (!rated.some(b => b.id === ui.cmpB) || ui.cmpB === ui.cmpA) ui.cmpB = rated.find(b => b.id !== ui.cmpA).id;
   const A = bottle(ui.cmpA), B = bottle(ui.cmpB), sa = bstat(A), sb = bstat(B), ca = '#e0a243', cb = '#3fb7c9';
@@ -495,7 +500,7 @@ function viewCompare() {
     ['Style', A.category, B.category], ['Strength', A.abv ? A.abv + '%' : '—', B.abv ? B.abv + '%' : '—'], ['Price', money(A.price), money(B.price)], ['Tastings', String(sa.ts.length), String(sb.ts.length)]];
   const win = (a, b) => typeof a === 'number' && typeof b === 'number' && a > b ? ' style="color:var(--gold);font-weight:600"' : '';
   const top = s => Object.entries(s.tags).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => tagHTML(x[0])).join('') || '<span class="muted small">No notes yet</span>';
-  return `<h1>Head to head</h1>
+  return `<h1>Compare</h1>${cmpTabs('compare')}
   <section class="grid g2">
     <div class="card"><div class="grid g2" style="margin-bottom:10px"><label class="f"><span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${ca};margin-right:6px"></i>First bottle</span>${sel('cmpA', A.id)}</label>
       <label class="f"><span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${cb};margin-right:6px"></i>Second bottle</span>${sel('cmpB', B.id)}</label></div>
@@ -547,6 +552,7 @@ function viewSettings() {
     <div class="card"><h2>Back up your ledger</h2><p class="muted small" style="margin:4px 0 12px">Everything is stored in this browser on this device. Save a backup file now and then, and use it to move to a new phone or computer.</p>
       <div class="row"><button class="btn primary" data-act="export">Download backup</button><button class="btn" data-act="import">Restore from backup</button><button class="btn" data-act="csv">Tastings as spreadsheet</button></div>
       <input type="file" id="importFile" accept="application/json,.json" hidden></div>
+    ${extraSettings()}
     <div class="card"><h2>Sample bottles</h2><p class="muted small" style="margin:4px 0 12px">A handful of well-known bottles with example tastings, to see how the charts fill in.</p>
       <div class="row">${hasSamples ? '<button class="btn" data-act="clear-samples">Remove the samples</button>' : '<button class="btn" data-act="samples">Add sample bottles</button>'}</div></div>
     <div class="card"><h2>Start over</h2><p class="muted small" style="margin:4px 0 12px">Erase every bottle, tasting and photo on this device. This can't be undone — download a backup first.</p>
@@ -559,10 +565,11 @@ function viewSettings() {
 ================================================================ */
 function render() {
   const [route, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  const views = { '': viewHome, cabinet: viewCabinet, bottle: () => viewBottle(arg), stats: viewStats, compare: viewCompare, guide: viewGuide, settings: viewSettings };
+  const views = { '': viewHome, cabinet: viewCabinet, bottle: () => viewBottle(arg), stats: () => viewStats() + moneyHTML(), compare: viewCompare, flight: () => viewFlight(arg), guide: viewGuide, settings: viewSettings };
+  applyText();
   clipN = 0;
   $('#app').innerHTML = (views[route] || viewHome)();
-  const active = route === 'bottle' ? 'cabinet' : (views[route] ? route : '');
+  const active = route === 'bottle' ? 'cabinet' : route === 'flight' ? 'compare' : (views[route] ? route : '');
   $('#nav').innerHTML = NAV.map(([r, l, i]) => `<a href="#/${r}" class="${r === active ? 'on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[i]}</svg><span>${l}</span></a>`).join('');
   document.title = "Doc's Spirit Log";
 }
@@ -583,7 +590,8 @@ function bottleForm(id, preset = {}) {
   openModal(`<form id="bottleForm" class="${fam === 'agave' ? 'fam-agave' : ''}" data-id="${id || ''}">
     <header><h2>${id ? 'Edit bottle' : 'Add a bottle'}</h2><button type="button" class="x" data-act="close" aria-label="Close">×</button></header>
     <div class="body">
-      ${field('Name *', 'name', b.name, 'type="text" required placeholder="e.g. Lagavulin 16" autocomplete="off"')}
+      <div class="acwrap"><label class="f">Name *<input id="bName" name="name" value="${esc(b.name ?? '')}" type="text" required placeholder="Start typing, e.g. Lagavulin" autocomplete="off"></label><div class="ac" id="ac" hidden></div></div>
+      <p class="small muted" id="acNote" hidden style="margin-top:-8px">Details filled in from the built-in catalogue. Check them against your label.</p>
       <div class="fg">${field('Distillery / producer', 'producer', b.producer)}
         <label class="f">Category<select name="category">${Object.keys(CATS).map(c => `<option ${c === b.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>
       <div class="fg fg3">${field('Style', 'style', b.style, 'type="text" placeholder="Single malt, joven…"')}${field('Country', 'country', b.country)}${field('Region', 'region', b.region, 'type="text" placeholder="Islay, Oaxaca…"')}</div>
@@ -612,6 +620,7 @@ function saveBottle(form) {
   if (b) Object.assign(b, data); else { b = Object.assign({ id: uid(), addedAt: Date.now() }, data); S.bottles.push(b); }
   if (pendingPhoto === null) { delete photos[b.id]; idb.del(b.id); }
   else if (pendingPhoto) { photos[b.id] = pendingPhoto; idb.set(b.id, pendingPhoto); }
+  if (pendingPhoto !== undefined) Sync.photo(b.id, pendingPhoto);
   save(); modal.close();
   if (!id) { ui.tab = b.status; location.hash = '#/bottle/' + b.id; toast('🍾', 'Added to the cabinet', b.name); }
   render(); checkBadges();
@@ -646,7 +655,7 @@ function tastingForm(tid, bottleId) {
         <div class="grid" style="gap:4px">${SCORE.map(([k, l]) => slider('s', k, l, t.scores[k], 10, .5)).join('')}${slider('s', 'value', 'Value', t.scores.value ?? 7, 10, .5)}</div></div></fieldset>
       <fieldset><legend>Flavour profile</legend><div class="live">
         <div id="liveRadar"></div>
-        <div class="grid" style="gap:2px">${AXES.map(([k, l]) => slider('p', k, l, t.profile[k] ?? 0, 5, .5)).join('')}</div></div></fieldset>
+        <div class="grid" style="gap:2px">${AXES.map(([k, l]) => slider('p', k, l, (t.profile || {})[k] ?? 2, 5, .5)).join('')}</div></div></fieldset>
       <fieldset><legend>What did you find?</legend><div class="tg">${FLAVORS.map(f => `<b>${f.g}</b><div class="chips" style="gap:6px">${f.t.map(x => `<label class="pickchip" style="--c:${f.c}"><input type="checkbox" name="tags" value="${x}" ${t.tags.includes(x) ? 'checked' : ''}><span>${x}</span></label>`).join('')}</div>`).join('')}</div></fieldset>
       <label class="f">Tasting notes<textarea name="notes" rows="3" placeholder="In your own words…">${esc(t.notes)}</textarea></label>
       <div class="fg">${field('Shared with', 'withWho', t.withWho, 'type="text" placeholder="Who was there?"')}${field('Occasion', 'occasion', t.occasion, 'type="text" placeholder="Birthday, Tuesday night…"')}</div>
@@ -703,12 +712,14 @@ function pickPour(mood) {
 }
 function pour(id) {
   const b = bottle(id); if (!b) return;
+  const prev = { level: b.level ?? 100, status: b.status };
+  const undo = { label: 'Undo', fn: () => { b.level = prev.level; b.status = prev.status; save(); render(); } };
   b.level = Math.max(0, (b.level ?? 100) - 6);
   const liq = $('#stageBottle .liquid'); if (liq) liq.style.transform = `translateY(${(100 - b.level) / 100 * +liq.dataset.span}px)`;
   $('#levelBar').style.width = b.level + '%';
-  if (b.level === 0) { b.status = 'finished'; save(); toast('🪦', 'Bottle finished', `${b.name} — a moment of silence.`); setTimeout(render, 1200); checkBadges(); return; }
+  if (b.level === 0) { b.status = 'finished'; save(); toast('🪦', 'Bottle finished', `${b.name} — a moment of silence.`, undo); setTimeout(render, 1200); checkBadges(); return; }
   $('#levelText').textContent = b.level + '% left'; save();
-  toast('🥃', 'Sláinte!', b.level <= 15 ? 'Running low — time to restock?' : 'One dram poured.');
+  toast('🥃', 'Sláinte!', b.level <= 15 ? 'Running low — time to restock?' : 'One dram poured.', undo);
 }
 const SAMPLES = [
   { name: 'Lagavulin 16', producer: 'Lagavulin', category: 'Scotch', style: 'Islay single malt', country: 'Scotland', region: 'Islay', age: 16, abv: 43, price: 110, cask: 'Ex-bourbon & sherry', level: 60,
@@ -740,7 +751,8 @@ function download(name, text, type) {
 }
 function delBottle(id) {
   const b = bottle(id); if (!b || !confirm(`Delete "${b.name}" and all of its tasting notes? This can't be undone.`)) return;
-  S.bottles = S.bottles.filter(x => x.id !== id); S.tastings = S.tastings.filter(t => t.bottleId !== id); delete photos[id]; idb.del(id);
+  S.bottles = S.bottles.filter(x => x.id !== id); S.tastings = S.tastings.filter(t => t.bottleId !== id); S.guests = S.guests.filter(g => g.bottleId !== id);
+  if (photos[id]) { delete photos[id]; idb.del(id); Sync.photo(id, null); }
   save(); location.hash = '#/cabinet';
 }
 
@@ -760,7 +772,7 @@ const ACT = {
   'mood': pickPour,
   'rm-photo': () => { pendingPhoto = null; $('#photoPrev').hidden = true; $('#photoRm').hidden = true; },
   'samples': addSamples,
-  'clear-samples': () => { const ids = S.bottles.filter(b => b.sample).map(b => b.id); S.bottles = S.bottles.filter(b => !b.sample); S.tastings = S.tastings.filter(t => !ids.includes(t.bottleId)); S.badges = BADGES.filter(x => x[4](S)).map(x => x[0]); save(); render(); toast('🧹', 'Samples removed'); },
+  'clear-samples': () => { const ids = S.bottles.filter(b => b.sample).map(b => b.id); S.bottles = S.bottles.filter(b => !b.sample); S.tastings = S.tastings.filter(t => !ids.includes(t.bottleId)); S.guests = S.guests.filter(g => !ids.includes(g.bottleId)); S.badges = BADGES.filter(x => x[4](S)).map(x => x[0]); save(); render(); toast('🧹', 'Samples removed'); },
   'export': () => download(`docs-spirit-log-backup-${today()}.json`, JSON.stringify({ app: 'cask-agave', state: S, photos }), 'application/json'),
   'csv': () => {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -804,7 +816,8 @@ document.addEventListener('change', async e => {
       if (!confirm(`Replace everything here with this backup (${data.state.bottles.length} bottles, ${data.state.tastings.length} tastings)?`)) return;
       S = Object.assign(blank(), data.state); save();
       Object.keys(photos).forEach(k => delete photos[k]); await idb.clear();
-      for (const [k, v] of Object.entries(data.photos || {})) { photos[k] = v; await idb.set(k, v); }
+      for (const [k, v] of Object.entries(data.photos || {})) { photos[k] = v; await idb.set(k, v); Sync.photo(k, v); }
+      save();
       render(); toast('✓', 'Backup restored');
     } catch (err) { toast('⚠️', "That file isn't a Spirit Log backup"); }
     t.value = '';
@@ -815,10 +828,445 @@ modal.addEventListener('click', e => { if (e.target === modal) modal.close(); })
 /* ================================================================
    Boot
 ================================================================ */
+/* ---------- change tracking: every record gets a "last changed" time on save ---------- */
+const KINDS = ['bottles', 'tastings', 'guests', 'flights'];
+const POURS = 17; // 1.5 oz pours in a 750 ml bottle
+let shadow = {};
+const strip = r => { const { u, ...rest } = r; return JSON.stringify(rest); };
+const metaOf = () => JSON.stringify([S.profile, S.settings, S.welcomed, S.flight]);
+function buildShadow() { shadow = { meta: metaOf() }; KINDS.forEach(k => { shadow[k] = {}; (S[k] || []).forEach(r => shadow[k][r.id] = strip(r)); }); }
+function stamp() {
+  const now = Date.now();
+  KINDS.forEach(k => {
+    const seen = new Set();
+    S[k].forEach(r => { seen.add(r.id); const j = strip(r); if (shadow[k][r.id] !== j) { r.u = now; shadow[k][r.id] = j; } });
+    Object.keys(shadow[k]).forEach(id => { if (!seen.has(id)) { S.deleted[id] = now; delete shadow[k][id]; } });
+  });
+  const m = metaOf(); if (m !== shadow.meta) { S.metaU = now; shadow.meta = m; }
+}
+// Combine two copies of the log: newest version of each record wins, deletions are remembered.
+function mergeState(a, b) {
+  const out = Object.assign(blank(), a);
+  out.deleted = Object.assign({}, a.deleted);
+  Object.entries(b.deleted || {}).forEach(([id, t]) => { if (!(out.deleted[id] >= t)) out.deleted[id] = t; });
+  KINDS.forEach(k => {
+    const m = new Map();
+    [...(a[k] || []), ...(b[k] || [])].forEach(r => { const cur = m.get(r.id); if (!cur || (r.u || 0) > (cur.u || 0)) m.set(r.id, r); });
+    out[k] = [...m.values()].filter(r => !(out.deleted[r.id] >= (r.u || 0))).sort((x, y) => x.id < y.id ? -1 : 1);
+  });
+  if ((b.metaU || 0) > (a.metaU || 0)) { out.profile = b.profile || out.profile; out.settings = b.settings || out.settings; out.welcomed = !!b.welcomed; out.flight = b.flight || null; out.metaU = b.metaU; }
+  out.badges = [...new Set([...(a.badges || []), ...(b.badges || [])])].sort();
+  out.photoU = Object.assign({}, a.photoU);
+  Object.entries(b.photoU || {}).forEach(([id, t]) => { if (Math.abs(t) > Math.abs(out.photoU[id] || 0)) out.photoU[id] = t; });
+  return out;
+}
+const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, key) => (o[key] = x[key], o), {}) : x);
+const norm = s => canon(mergeState(s, {}));
+buildShadow();
+
+/* ================================================================
+   Google sign-in and sync (only active when firebase-config.js is filled in)
+================================================================ */
+const Sync = {
+  on: false, ready: false, user: null, status: '', lastSync: 0, timer: 0, unsub: null, busy: false, sent: new Set(),
+  marks: (() => { let m = {}; try { m = JSON.parse(localStorage.getItem(KEY + '.photos')) || {}; } catch (e) {} m.have = m.have || {}; m.up = m.up || {}; return m; })(),
+  saveMarks() { try { localStorage.setItem(KEY + '.photos', JSON.stringify(this.marks)); } catch (e) {} },
+  async init() {
+    const cfg = window.FIREBASE_CONFIG;
+    if (!cfg || !cfg.apiKey) return;
+    this.on = true;
+    try {
+      const V = 'https://www.gstatic.com/firebasejs/10.14.1/';
+      const [A, AU, FS] = await Promise.all(['app', 'auth', 'firestore'].map(m => import(`${V}firebase-${m}.js`)));
+      const app = A.initializeApp(cfg);
+      this.AU = AU; this.FS = FS; this.auth = AU.getAuth(app);
+      this.db = FS.initializeFirestore(app, { localCache: FS.persistentLocalCache({ tabManager: FS.persistentMultipleTabManager() }) });
+      AU.onAuthStateChanged(this.auth, u => this.onUser(u));
+    } catch (e) { console.warn('Sync unavailable', e); this.status = 'Sync is unavailable right now.'; this.refresh(); }
+  },
+  refresh() { if (location.hash.startsWith('#/settings')) render(); },
+  ref(...path) { return this.FS.doc(this.db, 'users', this.user.uid, ...path); },
+  onUser(u) {
+    if (this.unsub) { this.unsub(); this.unsub = null; }
+    this.user = u; this.ready = false; this.status = '';
+    if (u) {
+      if (this.marks.uid !== u.uid) { this.marks.uid = u.uid; this.marks.up = {}; this.saveMarks(); }
+      this.status = 'Syncing…';
+      this.unsub = this.FS.onSnapshot(this.ref('state', 'main'), s => this.onRemote(s),
+        e => { console.warn(e); this.status = "Couldn't reach the cloud. Changes are saved on this device."; this.refresh(); });
+    }
+    this.refresh();
+  },
+  onRemote(snap) {
+    if (snap.metadata.hasPendingWrites) return;
+    let remote = null;
+    try { if (snap.exists()) remote = JSON.parse(snap.data().json); } catch (e) { console.warn(e); }
+    if (remote) {
+      const before = norm(S);
+      S = mergeState(S, remote); buildShadow(); persist();
+      if (norm(S) !== before) { if (S.welcomed) $('#welcome').hidden = true; render(); }
+    }
+    this.ready = true; this.lastSync = Date.now(); this.status = 'Up to date';
+    if (!remote || norm(S) !== norm(remote)) this.push();
+    this.syncPhotos(); this.refresh();
+  },
+  queue() { if (!this.user || !this.ready) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 1200); },
+  push() {
+    if (!this.user) return;
+    clearTimeout(this.timer);
+    const json = JSON.stringify(S);
+    if (json.length > 950000) { this.status = 'Your log is too large to sync. Download a backup instead.'; return this.refresh(); }
+    this.status = 'Syncing…';
+    this.FS.setDoc(this.ref('state', 'main'), { json, updatedAt: Date.now() })
+      .then(() => { this.lastSync = Date.now(); this.status = 'Up to date'; this.refresh(); })
+      .catch(e => { console.warn(e); this.status = "Couldn't sync. Changes are saved on this device."; this.refresh(); });
+  },
+  // Record that a bottle's photo was set (data) or removed (null) on this device.
+  photo(id, data) {
+    const now = Date.now(); S.photoU[id] = data ? now : -now; this.marks.have[id] = now; this.saveMarks();
+    if (this.user) this.syncPhotos();
+  },
+  async syncPhotos() {
+    if (!this.user || this.busy) return;
+    this.busy = true; let changed = false;
+    const { have, up } = this.marks;
+    try {
+      for (const [id, t] of Object.entries(S.photoU)) {
+        const at = Math.abs(t), key = id + ':' + at;
+        if (t < 0) {
+          if ((have[id] || 0) < at) { if (photos[id]) { delete photos[id]; idb.del(id); changed = true; } have[id] = at; }
+          if ((up[id] || 0) < at && !this.sent.has(key)) { this.sent.add(key); this.FS.deleteDoc(this.ref('photos', id)).then(() => { up[id] = at; this.saveMarks(); }).catch(() => this.sent.delete(key)); }
+        } else if ((have[id] || 0) < at) {
+          const d = await this.FS.getDoc(this.ref('photos', id));
+          if (d.exists() && (d.data().u || 0) >= at) { photos[id] = d.data().data; idb.set(id, photos[id]); have[id] = at; up[id] = at; changed = true; }
+        } else if (photos[id] && (up[id] || 0) < at && !this.sent.has(key)) {
+          this.sent.add(key);
+          this.FS.setDoc(this.ref('photos', id), { data: photos[id], u: at }).then(() => { up[id] = at; this.saveMarks(); }).catch(() => this.sent.delete(key));
+        }
+      }
+    } catch (e) { console.warn('Photo sync', e); }
+    this.busy = false; this.saveMarks();
+    if (changed) render();
+  },
+  signIn() {
+    if (!this.auth) return toast('⚠️', 'Sync is still starting', 'Try again in a moment.');
+    this.AU.signInWithPopup(this.auth, new this.AU.GoogleAuthProvider()).catch(e => {
+      if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+      console.warn(e);
+      toast('⚠️', "Couldn't sign in", e.code === 'auth/unauthorized-domain' ? 'This web address is not approved in Firebase yet.' : e.code === 'auth/popup-blocked' ? 'Allow pop-ups for this site and try again.' : 'Please try again.');
+    });
+  },
+  signOut() { if (this.auth) this.AU.signOut(this.auth); },
+};
+function syncCard() {
+  if (!Sync.on) return '';
+  const u = Sync.user, when = Sync.lastSync ? ' Last synced at ' + new Date(Sync.lastSync).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.' : '';
+  return `<div class="card"><h2>Sync across devices</h2>${u
+    ? `<p class="muted small" style="margin:4px 0 12px">Signed in as <b style="color:var(--text)">${esc(u.displayName || u.email || 'you')}</b>. ${esc(Sync.status)}${Sync.status === 'Up to date' ? '.' + when : ''}</p><div class="row"><button class="btn" data-act="sign-out">Sign out</button></div>`
+    : `<p class="muted small" style="margin:4px 0 12px">Sign in with Google and your bottles, tastings and photos follow you to any phone or computer. ${esc(Sync.status)}</p><div class="row"><button class="btn primary" data-act="sign-in">Sign in with Google</button></div>`}</div>`;
+}
+function applyText() { document.documentElement.style.fontSize = { large: '19.5px', xl: '22px' }[(S.settings || {}).textSize] || ''; }
+function extraSettings() {
+  const sz = (S.settings || {}).textSize || 'normal';
+  return `${syncCard()}<div class="card"><h2>Text size</h2><p class="muted small" style="margin:4px 0 12px">Make everything on the site easier to read.</p>
+    <div class="tabs">${[['normal', 'Standard'], ['large', 'Large'], ['xl', 'Extra large']].map(([k, l]) => `<button type="button" class="${sz === k ? 'on' : ''}" data-act="text" data-id="${k}">${l}</button>`).join('')}</div></div>`;
+}
+
+/* ================================================================
+   Bottle catalogue autocomplete
+================================================================ */
+const CAT = window.CATALOG || [];
+const fold = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’.*"]/g, '');
+function acUpdate(q) {
+  const box = $('#ac'); if (!box) return;
+  const toks = fold(q).split(/[\s-]+/).filter(Boolean);
+  if (q.trim().length < 2 || !toks.length) { box.hidden = true; return; }
+  const hits = [];
+  CAT.forEach((e, i) => {
+    e.k = e.k || fold(e.n + ' ' + e.p).split(/[\s-]+/);
+    if (toks.every(t => e.k.some(w => w.startsWith(t)))) hits.push([fold(e.n).startsWith(toks[0]) ? 0 : 1, i]);
+  });
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  box.hidden = !hits.length;
+  box.innerHTML = hits.slice(0, 7).map(([, i]) => { const e = CAT[i]; return `<button type="button" data-act="ac" data-id="${i}"><b>${esc(e.n)}</b><span>${esc([e.c, e.r || e.co, e.v ? e.v + '%' : ''].filter(Boolean).join(' · '))}</span></button>`; }).join('');
+}
+function acPick(i) {
+  const e = CAT[i], f = $('#bottleForm'); if (!e || !f) return;
+  const set = (k, v) => { f.elements[k].value = v ?? ''; };
+  const ag = CATS[e.c].fam === 'agave';
+  set('name', e.n); set('producer', e.p); set('category', e.c); set('style', e.s); set('country', e.co); set('region', e.r); set('age', e.a); set('abv', e.v);
+  set('cask', ag ? '' : e.x); set('agave', ag ? e.x : '');
+  f.classList.toggle('fam-agave', ag);
+  $('#ac').hidden = true; $('#acNote').hidden = false;
+}
+
+/* ================================================================
+   Score over time, guest scores, money
+================================================================ */
+function trendCard(ts) {
+  const pts = [...ts].reverse(), n = pts.length, W = 520, H = 230, L = 36, R = 46, T = 16, B = 30;
+  const lo = Math.max(0, Math.floor((Math.min(...pts.map(t => t.overall)) - 4) / 10) * 10), hi = 100;
+  const x = i => L + i / (n - 1) * (W - L - R), y = s => T + (1 - (s - lo) / (hi - lo)) * (H - T - B);
+  let g = '';
+  for (let s = lo; s <= hi; s += 10) g += `<line x1="${L}" x2="${W - R}" y1="${f1(y(s))}" y2="${f1(y(s))}"/><text x="${L - 8}" y="${f1(y(s))}" text-anchor="end" dominant-baseline="middle">${s}</text>`;
+  g += `<text x="${L}" y="${H - 6}">${fmtDate(pts[0].date)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDate(pts[n - 1].date)}</text>`;
+  g += `<polyline points="${pts.map((t, i) => f1(x(i)) + ',' + f1(y(t.overall))).join(' ')}" fill="none" stroke="#e0a243" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  pts.forEach((t, i) => g += `<circle cx="${f1(x(i))}" cy="${f1(y(t.overall))}" r="5.5" fill="#e0a243" data-tip="${fmtDate(t.date)}|${t.overall} — ${verdict(t.overall)}"/>`);
+  g += `<text class="end" x="${f1(x(n - 1) + 12)}" y="${f1(y(pts[n - 1].overall))}" dominant-baseline="middle">${pts[n - 1].overall}</text>`;
+  const d = pts[n - 1].overall - pts[0].overall;
+  return `<div class="card" style="grid-column:1/-1"><h2>Score over time</h2><p class="muted small">${d === 0 ? 'Right where it started' : `${d > 0 ? 'Up' : 'Down'} ${Math.abs(d)} point${Math.abs(d) === 1 ? '' : 's'} since the first pour`}</p>
+    <svg class="scatter trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Score over time" style="margin-top:12px">${g}</svg></div>`;
+}
+function guestSection(b, st) {
+  const gs = S.guests.filter(g => g.bottleId === b.id).sort((a, c) => c.score - a.score);
+  const ga = gs.length ? avg(gs.map(g => g.score)) : null, w = s => Math.max(3, (s - 40) / 60 * 100);
+  const diff = ga != null && st.avg != null ? Math.round(ga - st.avg) : null;
+  return `<section class="card"><div class="sec-head"><h2>Guest scores</h2><button class="btn sm" data-act="add-guest" data-id="${b.id}">+ Add a guest score</button></div>
+    ${gs.length ? `<div class="hbars">
+      ${st.avg != null ? `<div><span><b>${esc(displayName() || 'You')}</b></span><u><i style="width:${w(st.avg)}%"></i></u><span><b style="color:var(--text)">${st.avg}</b></span></div>` : ''}
+      ${gs.map(g => `<div><span>${esc(g.name)}</span><u><i style="width:${w(g.score)}%;--c:#3fb7c9"></i></u><span><b style="color:var(--text)">${g.score}</b> <button class="x sm" data-act="del-guest" data-id="${g.id}" aria-label="Remove ${esc(g.name)}'s score">×</button></span></div>${g.note ? `<p class="gnote">“${esc(g.note)}”</p>` : ''}`).join('')}</div>
+      <p class="muted small" style="margin-top:14px">${diff == null ? `Guests average ${f1(ga)}.` : diff === 0 ? `Guests average ${f1(ga)} — the same as you.` : `Guests average ${f1(ga)} — ${Math.abs(diff)} point${Math.abs(diff) === 1 ? '' : 's'} ${diff > 0 ? 'higher' : 'lower'} than you.`}</p>`
+    : `<p class="muted">Pouring for company? Add their scores and see who agrees with you.</p>`}
+  </section>`;
+}
+function guestForm(bottleId) {
+  const names = [...new Set(S.guests.map(g => g.name))];
+  openModal(`<form id="guestForm" data-id="${bottleId}">
+    <header><h2>Add a guest score</h2><button type="button" class="x" data-act="close" aria-label="Close">×</button></header>
+    <div class="body">
+      <label class="f">Who?<input name="name" type="text" required list="guestNames" autocomplete="off" placeholder="Their name"><datalist id="guestNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label class="slider">Score<input type="range" name="score" min="40" max="100" step="1" value="80"><output>80</output></label>
+      <label class="f">What did they say?<input name="note" type="text" placeholder="Optional"></label>
+    </div>
+    <footer><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn primary">Save score</button></footer></form>`);
+}
+function moneyHTML() {
+  const own = owned(S).filter(b => +b.price > 0); if (!own.length) return '';
+  const spent = own.reduce((a, b) => a + +b.price, 0), mean = spent / own.length;
+  const left = own.filter(b => b.status === 'shelf').reduce((a, b) => a + b.price * (b.level ?? 100) / 100, 0);
+  const again = owned(S).map(b => ({ b, s: bstat(b).avg })).filter(x => x.s >= 85 && (x.b.status === 'finished' || (x.b.level ?? 100) <= 25)).sort((a, c) => c.s - a.s);
+  const tile = (l, n, sub) => `<div class="card tile"><div class="l">${l}</div><div class="n">${n}</div><div class="l">${sub}</div></div>`;
+  return `<section><div class="sec-head"><h2>The money</h2><span class="muted small">From the prices on ${own.length} bottle${own.length === 1 ? '' : 's'}</span></div>
+    <div class="grid g4">${tile('Spent on bottles', money(Math.round(spent)), 'shelf and finished')}${tile('Still in the bottles', money(Math.round(left)), 'by how full each one is')}${tile('Average bottle', money(Math.round(mean)), 'what you usually pay')}${tile('Average pour', '$' + (mean / POURS).toFixed(2), `about ${POURS} pours a bottle`)}</div></section>
+  <section class="card"><div class="sec-head"><h2>Buy again</h2><span class="muted small">Scored 85 or higher, and finished or nearly empty</span></div>
+    ${again.length ? again.map(x => `<a class="row between" style="padding:8px 0" href="#/bottle/${x.b.id}"><span><b>${esc(x.b.name)}</b> <span class="muted small">· ${x.b.status === 'finished' ? 'finished' : (x.b.level ?? 100) + '% left'}</span></span><span class="muted small">${x.s} pts${x.b.price ? ' · ' + money(x.b.price) : ''}</span></a>`).join('') : '<p class="muted">Nothing to restock yet. Favourites show up here as they run low.</p>'}
+  </section>`;
+}
+
+/* ================================================================
+   Blind flights
+================================================================ */
+const LETTERS = 'ABCDE';
+const cmpTabs = on => `<div class="toolbar"><div class="tabs">${[['compare', 'Head to head'], ['flight', 'Blind flight']].map(([r, l]) => `<button class="${on === r ? 'on' : ''}" data-go="#/${r}">${l}</button>`).join('')}</div></div>`;
+function viewFlight(arg) {
+  const head = `<h1>Compare</h1>${cmpTabs('flight')}`;
+  const past = arg && S.flights.find(f => f.id === arg);
+  if (past) return head + flightResults(past);
+  const f = S.flight;
+  if (!f) {
+    const pool = S.bottles.filter(b => b.status === 'shelf' && (b.level ?? 100) > 0).sort((a, b) => a.name.localeCompare(b.name));
+    const history = [...S.flights].sort((a, b) => b.date.localeCompare(a.date));
+    return head + (pool.length < 2 ? `<section class="card empty"><h2>Two open bottles needed</h2><p>A blind flight needs at least two bottles on your shelf.</p></section>` : `<section class="grid g2">
+      <form class="card" id="flightForm"><div class="eyebrow">New flight</div><h2 style="margin-top:6px">Pick two to five bottles</h2>
+        <div class="chips" style="margin:16px 0 20px">${pool.map(b => `<label class="pickchip" style="--c:var(--amber)"><input type="checkbox" name="b" value="${b.id}"><span>${esc(b.name)}</span></label>`).join('')}</div>
+        <button class="btn primary">Shuffle and start</button></form>
+      <div class="card"><h2>How it works</h2><ol class="steps"><li>Pick the bottles for the flight.</li><li>Hand this screen to whoever is pouring. It tells them which glass gets which bottle.</li><li>Taste and score each glass without knowing what's in it.</li><li>Reveal the bottles and see how your blind scores compare to your usual ones.</li></ol></div>
+    </section>`) + (history.length ? `<section class="card"><div class="sec-head"><h2>Past flights</h2></div><div class="recent">${history.map(fl => {
+      const win = [...fl.glasses].sort((a, b) => b.overall - a.overall)[0], right = fl.glasses.filter(g => g.guess && g.guess === g.bottleId).length;
+      return `<a href="#/flight/${fl.id}">${ring(win.overall, 46)}<div style="min-width:0"><b>${esc(win.name)} won</b><div class="muted small">${fmtDate(fl.date)} · ${fl.glasses.length} glasses · named ${right} of ${fl.glasses.length}</div></div><span class="muted small">View →</span></a>`;
+    }).join('')}</div></section>` : '');
+  }
+  if (f.stage === 'key') return head + `<section class="card" style="max-width:640px"><div class="eyebrow">For the pourer only</div><h2 style="margin:6px 0 10px">Hand this to whoever is pouring</h2>
+    ${ui.showKey ? `<table><tbody>${f.order.map((id, i) => `<tr><th>Glass ${LETTERS[i]}</th><td><b>${esc((bottle(id) || { name: 'Removed bottle' }).name)}</b></td></tr>`).join('')}</tbody></table>
+      <div class="row" style="margin-top:18px"><button class="btn primary" data-act="flight-start">Hide the key and start tasting</button></div>`
+    : `<p class="muted">The taster should look away now. The next screen shows which bottle goes in which glass.</p>
+      <div class="row" style="margin-top:18px"><button class="btn primary" data-act="flight-key">Show the pouring key</button><button class="btn ghost" data-act="flight-cancel">Cancel flight</button></div>`}</section>`;
+  const opts = f.order.map(bottle).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  return head + `<form id="flightScore"><p class="muted" style="margin-bottom:16px">Score each glass as you go. Your scores are saved if you step away.</p>
+    <div class="grid gauto">${f.glasses.map((g, i) => `<fieldset data-glass="${i}"><legend>Glass ${LETTERS[i]}</legend>
+      <div class="row between"><span class="muted small">Score</span><b class="fscore" style="font-family:var(--serif);font-size:2rem;color:var(--gold)">${calcScore(g.scores)}</b></div>
+      ${SCORE.map(([k, l]) => `<label class="slider">${l}<input type="range" name="${i}.${k}" min="0" max="10" step=".5" value="${g.scores[k]}"><output>${g.scores[k]}</output></label>`).join('')}
+      <label class="f" style="margin-top:8px">Notes<input type="text" name="${i}.note" value="${esc(g.note)}" placeholder="Optional"></label>
+      <label class="f" style="margin-top:8px">Your guess<select name="${i}.guess"><option value="">No idea</option>${opts.map(b => `<option value="${b.id}" ${g.guess === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+    </fieldset>`).join('')}</div>
+    <label class="row" style="margin:20px 0;cursor:pointer"><input type="checkbox" name="log" ${f.log === false ? '' : 'checked'} style="width:20px;height:20px;accent-color:var(--amber)"> Also add these scores to each bottle's tasting notes</label>
+    <div class="row"><button class="btn primary">Reveal the bottles</button><button type="button" class="btn ghost" data-act="flight-cancel">Cancel flight</button></div></form>`;
+}
+function readFlight(form) {
+  const f = S.flight; if (!f || !form) return;
+  const fd = new FormData(form);
+  f.glasses.forEach((g, i) => {
+    SCORE.forEach(([k]) => g.scores[k] = +fd.get(`${i}.${k}`));
+    g.note = (fd.get(`${i}.note`) || '').trim(); g.guess = fd.get(`${i}.guess`) || '';
+    const el = form.querySelector(`[data-glass="${i}"] .fscore`); if (el) el.textContent = calcScore(g.scores);
+  });
+  f.log = fd.get('log') === 'on';
+}
+function revealFlight(form) {
+  readFlight(form);
+  const f = S.flight; if (!f) return;
+  const rec = { id: f.id, date: f.date, glasses: f.order.map((bid, i) => {
+    const b = bottle(bid), g = f.glasses[i], gb = g.guess && bottle(g.guess);
+    return { letter: LETTERS[i], bottleId: bid, name: b ? b.name : 'Removed bottle', scores: { ...g.scores }, overall: calcScore(g.scores), note: g.note, guess: g.guess, guessName: gb ? gb.name : '', prior: b ? bstat(b).avg : null };
+  }) };
+  S.flights.push(rec);
+  if (f.log) rec.glasses.forEach(g => { if (bottle(g.bottleId)) S.tastings.push({ id: uid(), bottleId: g.bottleId, date: f.date, serve: 'Neat', scores: { ...g.scores }, profile: null, tags: [], notes: g.note, withWho: '', occasion: 'Blind flight', again: false, blind: true, overall: g.overall }); });
+  S.flight = null; save();
+  location.hash = '#/flight/' + rec.id; confetti(); checkBadges();
+}
+function flightResults(fl) {
+  const gs = [...fl.glasses].sort((a, c) => c.overall - a.overall), guessed = fl.glasses.filter(g => g.guess), right = guessed.filter(g => g.guess === g.bottleId).length;
+  return `<section class="card"><div class="sec-head"><div><div class="eyebrow">Blind flight · ${fmtDate(fl.date)}</div><h2 style="margin-top:6px">${esc(gs[0].name)} takes it</h2></div><span class="muted small">${guessed.length ? `You named ${right} of ${fl.glasses.length}` : ''}</span></div>
+    <div class="recent flight-res">${gs.map((g, i) => {
+      const d = g.prior == null ? null : g.overall - g.prior;
+      return `<a href="#/bottle/${g.bottleId}">${ring(g.overall, 56)}<div style="min-width:0"><b>${i + 1}. ${esc(g.name)}</b> <span class="muted small">· Glass ${g.letter}</span>
+        <div class="muted small">${d == null ? 'First time scoring this one' : d === 0 ? `Dead on your usual ${g.prior}` : `${Math.abs(d)} point${Math.abs(d) === 1 ? '' : 's'} ${d > 0 ? 'higher' : 'lower'} than your usual ${g.prior}`}${g.note ? ' · “' + esc(g.note) + '”' : ''}</div></div>
+        <span class="small" style="color:${g.guess === g.bottleId ? 'var(--gold)' : 'var(--muted)'}">${!g.guess ? '' : g.guess === g.bottleId ? '✓ Named it' : '✗ Guessed ' + esc(g.guessName || 'another bottle')}</span></a>`;
+    }).join('')}</div>
+    <div class="row" style="margin-top:18px"><button class="btn primary" data-go="#/flight">Run another flight</button><button class="btn ghost danger" data-act="flight-del" data-id="${fl.id}">Delete this flight</button></div></section>`;
+}
+
+/* ================================================================
+   Shareable tasting card (drawn as an image)
+================================================================ */
+async function drawCard(tid) {
+  const t = S.tastings.find(x => x.id === tid), b = t && bottle(t.bottleId); if (!b) return null;
+  try { await Promise.all([document.fonts.load('600 76px Fraunces'), document.fonts.load('italic 400 38px Fraunces'), document.fonts.load('500 30px Inter')]); } catch (e) {}
+  const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), serif = 'Fraunces, Georgia, serif', sans = 'Inter, system-ui, sans-serif';
+  const wrap = (text, maxW, maxLines) => {
+    const lines = []; let cur = '';
+    String(text).split(/\s+/).forEach(w => { const test = cur ? cur + ' ' + w : w; if (cur && x.measureText(test).width > maxW) { lines.push(cur); cur = w; } else cur = test; });
+    if (cur) lines.push(cur);
+    if (lines.length > maxLines) { lines.length = maxLines; let last = lines[maxLines - 1]; while (last.length && x.measureText(last + '…').width > maxW) last = last.slice(0, -1); lines[maxLines - 1] = last.trimEnd() + '…'; }
+    return lines;
+  };
+  const pill = (px, py, pw, ph) => { x.beginPath(); if (x.roundRect) x.roundRect(px, py, pw, ph, ph / 2); else x.rect(px, py, pw, ph); x.fill(); };
+  // backdrop
+  x.fillStyle = '#14100c'; x.fillRect(0, 0, W, H);
+  const glow = x.createRadialGradient(880, 140, 0, 880, 140, 820); glow.addColorStop(0, 'rgba(224,162,67,.30)'); glow.addColorStop(1, 'rgba(224,162,67,0)');
+  x.fillStyle = glow; x.fillRect(0, 0, W, H);
+  x.strokeStyle = 'rgba(242,198,109,.45)'; x.lineWidth = 2; x.strokeRect(30, 30, W - 60, H - 60);
+  // heading
+  x.fillStyle = '#e0a243'; x.font = `600 26px ${sans}`; x.fillText(b.category.toUpperCase().split('').join('\u200A'), 84, 132);
+  x.fillStyle = '#f3e9da'; x.font = `600 76px ${serif}`;
+  const nameLines = wrap(b.name, 610, 3); nameLines.forEach((l, i) => x.fillText(l, 84, 226 + i * 84));
+  const subY = 226 + (nameLines.length - 1) * 84 + 58;
+  x.fillStyle = '#b9a58d'; x.font = `400 30px ${sans}`;
+  const sub = [b.producer, b.region || b.country, b.abv ? b.abv + '%' : ''].filter(Boolean).join('  ·  ');
+  if (sub) x.fillText(wrap(sub, 610, 1)[0], 84, subY);
+  // score
+  const cx = 872, cy = 236, r = 118, col = scoreColor(t.overall);
+  x.lineWidth = 14; x.strokeStyle = 'rgba(255,255,255,.1)'; x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = col; x.lineCap = 'round'; x.beginPath(); x.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, Math.max(.02, (t.overall - 40) / 60))); x.stroke(); x.lineCap = 'butt';
+  x.textAlign = 'center'; x.fillStyle = '#f3e9da'; x.font = `600 104px ${serif}`; x.fillText(t.overall, cx, cy + 36);
+  x.fillStyle = col; x.font = `500 32px ${sans}`; x.fillText(verdict(t.overall), cx, cy + r + 60); x.textAlign = 'left';
+  // bottle
+  const fam = famOf(b) === 'agave' ? 'agave' : 'whiskey', sh = SHAPES[fam], sc = 2.25;
+  x.save(); x.translate(92, 520); x.scale(sc, sc);
+  const p = new Path2D(sh.d); x.fillStyle = 'rgba(255,255,255,.07)'; x.fill(p);
+  x.save(); x.clip(p);
+  const lvl = Math.max(0, Math.min(100, b.level ?? 100)), top = sh.top + (100 - lvl) / 100 * (232 - sh.top);
+  x.globalAlpha = .92; x.fillStyle = (CATS[b.category] || CATS.Other).liquid; x.fillRect(0, top, 100, 240 - top); x.globalAlpha = 1; x.restore();
+  x.strokeStyle = 'rgba(255,255,255,.35)'; x.lineWidth = 1.5; x.stroke(p);
+  const [qx, qy, qw, qh] = sh.cap; x.fillStyle = fam === 'agave' ? '#7a4a2a' : '#2b1a10'; x.fillRect(qx, qy, qw, qh);
+  const [lx, ly, lw, lh] = sh.label; x.fillStyle = '#f3e9da'; x.fillRect(lx, ly, lw, lh);
+  x.strokeStyle = colorOf(b); x.lineWidth = 1; x.strokeRect(lx + 3, ly + 3, lw - 6, lh - 6);
+  x.fillStyle = '#2a1a05'; x.font = `600 20px ${serif}`; x.textAlign = 'center';
+  x.fillText((b.name || '?').split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase(), 50, ly + lh / 2 + 7); x.textAlign = 'left';
+  x.restore();
+  // component scores
+  let ry = 560;
+  [...SCORE, ['value', 'Value']].filter(([k]) => t.scores[k] != null).forEach(([k, l]) => {
+    const v = +t.scores[k];
+    x.fillStyle = '#b9a58d'; x.font = `500 30px ${sans}`; x.fillText(l, 384, ry + 10);
+    x.fillStyle = 'rgba(255,255,255,.1)'; pill(540, ry - 8, 380, 16);
+    if (v > 0) { x.fillStyle = '#e0a243'; pill(540, ry - 8, Math.max(16, 380 * v / 10), 16); }
+    x.fillStyle = '#f3e9da'; x.font = `600 32px ${serif}`; x.textAlign = 'right'; x.fillText(v, 996, ry + 11); x.textAlign = 'left';
+    ry += 62;
+  });
+  // flavour notes
+  x.font = `500 26px ${sans}`; let tx = 384, ty = ry + 6, rows = 1;
+  for (const tag of (t.tags || [])) {
+    const w = x.measureText(tag).width + 40;
+    if (tx + w > 996) { tx = 384; ty += 58; rows++; if (rows > 3) break; }
+    x.fillStyle = 'rgba(255,255,255,.08)'; pill(tx, ty, w, 46);
+    x.fillStyle = (TAG_GROUP[tag] || { c: '#888' }).c; x.beginPath(); x.arc(tx + 18, ty + 23, 5, 0, 7); x.fill();
+    x.fillStyle = '#f3e9da'; x.fillText(tag, tx + 30, ty + 32);
+    tx += w + 10;
+  }
+  // tasting note
+  if (t.notes) {
+    x.font = `italic 400 38px ${serif}`; const q = wrap(t.notes, 880, 3);
+    x.fillStyle = '#e0a243'; x.fillRect(84, 1094, 4, q.length * 52);
+    x.fillStyle = '#f3e9da'; q.forEach((l, i) => x.fillText(l, 108, 1128 + i * 52));
+  }
+  // footer
+  x.fillStyle = '#8a7965'; x.font = `400 28px ${sans}`; x.fillText([fmtDate(t.date), t.serve].filter(Boolean).join('  ·  '), 84, 1284);
+  x.fillStyle = '#e0a243'; x.font = `600 32px ${serif}`; x.textAlign = 'right'; x.fillText("Doc's Spirit Log", 996, 1284); x.textAlign = 'left';
+  return { canvas: c, name: `${b.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${t.date}.png`, title: b.name };
+}
+async function shareCard(tid) {
+  const card = await drawCard(tid); if (!card) return;
+  card.canvas.toBlob(async blob => {
+    if (!blob) return toast('⚠️', "Couldn't make the card");
+    const file = new File([blob], card.name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: card.title }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = card.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('🖼️', 'Card saved', 'Look in your downloads.');
+  }, 'image/png');
+}
+
+/* ---------- wiring for the features above ---------- */
+BADGES.push(
+  ['blind', '🎭', 'Blind Faith', 'Complete a blind flight', s => (s.flights || []).length >= 1],
+  ['nailed', '🎯', 'Nailed It', 'Name every glass in a blind flight', s => (s.flights || []).some(f => f.glasses.every(g => g.guess === g.bottleId))],
+  ['host', '🥂', 'Good Company', 'Collect 5 guest scores', s => (s.guests || []).length >= 5],
+);
+Object.assign(ACT, {
+  'ac': acPick, 'share': shareCard, 'add-guest': guestForm,
+  'del-guest': id => { S.guests = S.guests.filter(g => g.id !== id); save(); render(); },
+  'text': id => { S.settings = Object.assign({}, S.settings, { textSize: id }); save(); render(); },
+  'sign-in': () => Sync.signIn(), 'sign-out': () => Sync.signOut(),
+  'flight-key': () => { ui.showKey = true; render(); },
+  'flight-start': () => { ui.showKey = false; S.flight.stage = 'taste'; save(); render(); scrollTo(0, 0); },
+  'flight-cancel': () => { if (confirm('Cancel this flight? Any scores so far will be lost.')) { S.flight = null; ui.showKey = false; save(); render(); } },
+  'flight-del': id => { if (confirm('Delete this flight? Tastings it added to your log will stay.')) { S.flights = S.flights.filter(f => f.id !== id); save(); location.hash = '#/flight'; } },
+});
+document.addEventListener('submit', e => {
+  const f = e.target; e.preventDefault();
+  if (f.id === 'guestForm') {
+    const fd = new FormData(f), name = fd.get('name').trim(); if (!name) return;
+    S.guests.push({ id: uid(), bottleId: f.dataset.id, name, score: +fd.get('score'), note: fd.get('note').trim(), date: today() });
+    save(); modal.close(); render(); checkBadges();
+  } else if (f.id === 'flightForm') {
+    const ids = new FormData(f).getAll('b');
+    if (ids.length < 2 || ids.length > 5) return toast('🎭', 'Pick two to five bottles', `You picked ${ids.length}.`);
+    for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    S.flight = { id: uid(), date: today(), stage: 'key', order: ids, log: true, glasses: ids.map(() => ({ scores: { nose: 7, palate: 7, finish: 7, balance: 7 }, note: '', guess: '' })) };
+    ui.showKey = false; save(); render(); scrollTo(0, 0);
+  } else if (f.id === 'flightScore') revealFlight(f);
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'bName') acUpdate(t.value);
+  if (t.type === 'range' && !t.closest('#tastingForm')) { const o = t.parentElement.querySelector('output'); if (o) o.textContent = t.value; }
+  if (t.closest('#flightScore')) readFlight(t.form);
+});
+document.addEventListener('change', e => { const t = e.target; if (t.closest && t.closest('#flightScore')) { readFlight(t.form); save(); } });
+document.addEventListener('click', e => { const ac = $('#ac'); if (ac && !ac.hidden && !e.target.closest('.acwrap')) ac.hidden = true; });
+window.SpiritLog = { mergeState, drawCard };
+
 (async function boot() {
+  Sync.init();
   render();
   if (!S.welcomed) showWelcome();
   await idb.loadAll();
+  Object.keys(photos).forEach(id => { if (!S.photoU[id]) { S.photoU[id] = 1; Sync.marks.have[id] = 1; } });
+  Sync.saveMarks();
   if (Object.keys(photos).length) render();
   checkBadges(true);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
