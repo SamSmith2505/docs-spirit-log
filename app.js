@@ -1120,8 +1120,8 @@ function flightResults(fl) {
     <div class="recent flight-res">${gs.map((g, i) => {
       const d = g.prior == null ? null : g.overall - g.prior;
       return `<a href="#/bottle/${g.bottleId}">${ring(g.overall, 56)}<div style="min-width:0"><b>${i + 1}. ${esc(g.name)}</b> <span class="muted small">· Glass ${g.letter}</span>
-        <div class="muted small">${d == null ? 'First time scoring this one' : d === 0 ? `Dead on your usual ${g.prior}` : `${Math.abs(d)} point${Math.abs(d) === 1 ? '' : 's'} ${d > 0 ? 'higher' : 'lower'} than your usual ${g.prior}`}${g.note ? ' · “' + esc(g.note) + '”' : ''}</div></div>
-        <span class="small" style="color:${g.guess === g.bottleId ? 'var(--gold)' : 'var(--muted)'}">${!g.guess ? '' : g.guess === g.bottleId ? '✓ Named it' : '✗ Guessed ' + esc(g.guessName || 'another bottle')}</span></a>`;
+        <div class="muted small">${d == null ? 'First time scoring this one' : d === 0 ? `Dead on your usual ${g.prior}` : `${Math.abs(d)} point${Math.abs(d) === 1 ? '' : 's'} ${d > 0 ? 'higher' : 'lower'} than your usual ${g.prior}`}${g.note ? ' · “' + esc(g.note) + '”' : ''}</div>
+        ${!g.guess ? '' : `<div class="small" style="margin-top:2px;color:${g.guess === g.bottleId ? 'var(--gold)' : 'var(--muted)'}">${g.guess === g.bottleId ? '✓ Named it' : '✗ Guessed ' + esc(g.guessName || 'another bottle')}</div>`}</div></a>`;
     }).join('')}</div>
     <div class="row" style="margin-top:18px"><button class="btn primary" data-go="#/flight">Run another flight</button><button class="btn ghost danger" data-act="flight-del" data-id="${fl.id}">Delete this flight</button></div></section>`;
 }
