@@ -1,5 +1,5 @@
 // Offline support: try the network first so updates show up, fall back to the saved copy.
-const CACHE = 'caskagave-v3';
+const CACHE = 'caskagave-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'catalog.js', 'firebase-config.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
